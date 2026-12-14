@@ -45,27 +45,32 @@ local function getMolto()
 	return Molto
 end
 
+-- yields; returns the Molto asset (or nil) and the Molto library
+function Nova.GetAsset(provider, name)
+	local lib = getMolto()
+	if not lib then return nil end
+	while loading[provider] do task.wait() end
+	loading[provider] = true
+	local ok, asset = pcall(lib.GetAsset, name, provider)
+	loading[provider] = nil
+	return ok and asset or nil, lib
+end
+
 function Nova.SetIcon(image, spec)
 	if not spec or spec == "" then return end
 	image:SetAttribute("Icon", spec)
 	task.spawn(function()
 		local prefix, name = string.match(spec, "^([%w%-]+):(.+)$")
 		local provider = prefix and (PREFIXES[prefix] or prefix) or "lucide"
-		local lib = getMolto()
-		if not lib then return end
-
-		while loading[provider] do task.wait() end
-		loading[provider] = true
-		local ok, asset = pcall(lib.GetAsset, name or spec, provider)
-		loading[provider] = nil
+		local asset = Nova.GetAsset(provider, name or spec)
 
 		if image:GetAttribute("Icon") ~= spec then return end
-		if ok and asset then
+		if asset then
 			image.Image = asset.Url
 			image.ImageRectSize = asset.ImageRectSize
 			image.ImageRectOffset = asset.ImageRectOffset
 		else
-			warn("[Nova] unknown icon:", spec)
+			warn("[Nova] icon unavailable:", spec)
 		end
 	end)
 end
@@ -459,6 +464,11 @@ function Nova:CreateWindow(config)
 		local function register(options, control)
 			if options.Flag then window.Flags[options.Flag] = control end
 			return control
+		end
+
+		-- empty card for your own content
+		function tab:Custom(height, searchKey)
+			return card(height, searchKey)
 		end
 
 		function tab:Section(label)
