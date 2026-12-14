@@ -56,22 +56,87 @@ function Nova.GetAsset(provider, name)
 	return ok and asset or nil, lib
 end
 
+-- High resolution Lucide sources, pinned to fixed commits
+local URLS = {
+	footagesus = "https://raw.githubusercontent.com/Footagesus/Icons/46d30c19ba7bc601d6ec794a48dc3a89568b1eec/lucide/dist/Icons.lua",
+	latte = "https://raw.githubusercontent.com/latte-soft/lucide-roblox/11213a3a4938c5594e0765d8671f2af52c5ab47e/lib/Icons.luau",
+}
+local cache, busy = {}, {}
+-- latte-soft ships an older Lucide, so some newer names need their old one
+local LATTE_NAMES = {
+	house = "home", ["circle-alert"] = "alert-circle", ["triangle-alert"] = "alert-triangle",
+	["circle-check"] = "check-circle-2", ["square-pen"] = "pen-square", ["circle-help"] = "help-circle", ["circle-x"] = "x-circle",
+}
+Nova.IconSource = "footagesus" -- "footagesus", "latte" or "molto"
+
+function Nova.GetData(source)
+	while busy[source] do task.wait() end
+	if cache[source] == nil then
+		busy[source] = true
+		local ok, result = pcall(function()
+			return loadstring(game:HttpGet(URLS[source]))()
+		end)
+		cache[source] = ok and result or false
+		busy[source] = false
+		if not ok then warn("[Nova] could not load " .. source, result) end
+	end
+	return cache[source]
+end
+
+-- yields; draws one icon from one source. "latte48" / "latte256" force a size
+function Nova.ApplyIcon(image, source, name, pixels, stillWanted)
+	local url, size, offset = nil, Vector2.zero, Vector2.zero
+	if source == "footagesus" then
+		local data = Nova.GetData(source)
+		url = data and data[name]
+	elseif string.sub(source, 1, 5) == "latte" then
+		local data = Nova.GetData("latte")
+		local key = source == "latte48" and "48px" or source == "latte256" and "256px" or ((pixels or 16) <= 24 and "48px" or "256px")
+		local entry = data and (data[key][name] or data[key][LATTE_NAMES[name] or name])
+		if entry then
+			url = "rbxassetid://" .. entry[1]
+			size = Vector2.new(entry[2][1], entry[2][2])
+			offset = Vector2.new(entry[3][1], entry[3][2])
+		end
+	else
+		local asset = Nova.GetAsset(source == "molto" and "lucide" or source, name)
+		if asset then
+			url, size, offset = asset.Url, asset.ImageRectSize, asset.ImageRectOffset
+		end
+	end
+	if not url or (stillWanted and not stillWanted()) then return false end
+	image.ImageRectSize = size
+	image.ImageRectOffset = offset
+	image.Image = url
+	return true
+end
+
+-- "house", "latte:home", "foot:house", "molto:house", "ph:gear", ...
 function Nova.SetIcon(image, spec)
 	if not spec or spec == "" then return end
 	image:SetAttribute("Icon", spec)
 	task.spawn(function()
 		local prefix, name = string.match(spec, "^([%w%-]+):(.+)$")
-		local provider = prefix and (PREFIXES[prefix] or prefix) or "lucide"
-		local asset = Nova.GetAsset(provider, name or spec)
+		name = name or spec
+		if prefix == "foot" then prefix = "footagesus" end
 
-		if image:GetAttribute("Icon") ~= spec then return end
-		if asset then
-			image.Image = asset.Url
-			image.ImageRectSize = asset.ImageRectSize
-			image.ImageRectOffset = asset.ImageRectOffset
+		local chain
+		if not prefix then
+			chain = { Nova.IconSource, "latte", "molto" } -- next one fills in missing names
+		elseif prefix == "footagesus" or prefix == "latte" or prefix == "molto" then
+			chain = { prefix, "molto" }
 		else
-			warn("[Nova] icon unavailable:", spec)
+			chain = { PREFIXES[prefix] or prefix }
 		end
+
+		local function wanted()
+			return image:GetAttribute("Icon") == spec
+		end
+		for _, source in chain do
+			if not wanted() then return end
+			if Nova.ApplyIcon(image, source, name, image.Size.X.Offset, wanted) then return end
+		end
+		warn("[Nova] icon unavailable:", spec)
 	end)
 end
 
@@ -148,6 +213,7 @@ end
 ---------------------------------------------------------------- Window
 function Nova:CreateWindow(config)
 	config = config or {}
+	if config.Icons then Nova.IconSource = config.Icons end
 	local accent = config.Accent or Theme.Accent
 	local toggleKey = config.ToggleKey or Enum.KeyCode.RightControl
 	local connections, painters = {}, {}
