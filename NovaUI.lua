@@ -537,6 +537,91 @@ function Nova:CreateWindow(config)
 			return card(height, searchKey)
 		end
 
+		local function block(class, props, radius)
+			local object = new(class, props)
+			if radius then corner(radius).Parent = object end
+			return object
+		end
+
+		-- animated bar chart: { Title, Unit, Series = { {Name, Color} }, Rows = { {Label, Values} } }
+		function tab:Chart(options)
+			local frame = card(40, options.Title)
+			frame.AutomaticSize = Enum.AutomaticSize.Y
+			list(4).Parent = frame
+			padding(12, 10).Parent = frame
+			local nextOrder = 0
+			local function line(height)
+				nextOrder += 1
+				return block("Frame", { Size = UDim2.new(1, 0, 0, height), BackgroundTransparency = 1, LayoutOrder = nextOrder, Parent = frame })
+			end
+			local control = {}
+			function control:Set(data)
+				for _, child in frame:GetChildren() do
+					if child:IsA("Frame") then child:Destroy() end
+				end
+				text({ Text = options.Title or "", Font = Enum.Font.GothamBold, Size = UDim2.fromScale(1, 1), Parent = line(18) })
+				local top = 0
+				for _, row in data do
+					for _, v in row.Values do top = math.max(top, v) end
+				end
+				for _, row in data do
+					text({ Text = row.Label, TextSize = 12, TextColor3 = Theme.Muted, Size = UDim2.fromScale(1, 1), Parent = line(18) })
+					for i, series in options.Series do
+						local v = row.Values[i]
+						local holder = line(14)
+						text({ Text = series.Name, TextSize = 11, TextColor3 = Theme.Muted, Size = UDim2.new(0, 80, 1, 0), Parent = holder })
+						local track = block("Frame", { Position = UDim2.fromOffset(84, 2), Size = UDim2.new(1, -150, 0, 10), BackgroundColor3 = Theme.Background, Parent = holder }, 5)
+						local bar = block("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = series.Color, Parent = track }, 5)
+						text({
+							Text = v and (tostring(math.floor(v * 10 + 0.5) / 10) .. (options.Unit or "")) or "n/a", TextSize = 11,
+							TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(1, -64, 0, 0), Size = UDim2.new(0, 64, 1, 0), Parent = holder,
+						})
+						if v and top > 0 then tween(bar, { Size = UDim2.fromScale(v / top, 1) }, 0.6) end
+					end
+				end
+			end
+			control:Set(options.Rows or {})
+			return control
+		end
+
+		-- drag to move, buttons or mouse wheel to zoom; put content in .Content using scale sizes
+		function tab:Viewer(options)
+			local height = options.Height or 240
+			local frame = card(height, options.Title)
+			local content = block("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Parent = frame })
+			local surface = block("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Active = true, ZIndex = 2, Parent = frame })
+			local zoom, pan = 1, Vector2.zero
+			local function apply()
+				tween(content, { Size = UDim2.fromScale(zoom, zoom), Position = UDim2.new(0.5, pan.X, 0.5, pan.Y) }, 0.15)
+			end
+			local function zoomBy(factor)
+				local nextZoom = math.clamp(zoom * factor, 1, 8)
+				pan *= nextZoom / zoom
+				zoom = nextZoom
+				if zoom == 1 then pan = Vector2.zero end
+				apply()
+			end
+			local from, origin
+			drag(surface, function(input)
+				page.ScrollingEnabled = false
+				from, origin = input.Position, pan
+			end, function(input)
+				local delta = input.Position - from
+				pan = origin + Vector2.new(delta.X, delta.Y) / scale.Scale
+				apply()
+			end, function() page.ScrollingEnabled = true end)
+			connect(surface.InputChanged, function(input)
+				if input.UserInputType == Enum.UserInputType.MouseWheel then zoomBy(input.Position.Z > 0 and 1.25 or 0.8) end
+			end)
+			for i, spec in { { "plus", 1.5 }, { "minus", 1 / 1.5 } } do
+				local b = button({ Position = UDim2.new(1, -36, 1, -36 * (3 - i)), Size = UDim2.fromOffset(28, 28), BackgroundColor3 = Theme.Hover, ZIndex = 3, Parent = frame })
+				corner(8).Parent = b
+				icon(spec[1], { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), ZIndex = 4, Parent = b })
+				connect(b.Activated, function() zoomBy(spec[2]) end)
+			end
+			return { Content = content }
+		end
+
 		function tab:Section(label)
 			order += 1
 			text({ Text = string.upper(label), Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Muted, Size = UDim2.new(1, 0, 0, 20), LayoutOrder = order, Parent = page })
